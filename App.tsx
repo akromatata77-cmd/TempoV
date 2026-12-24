@@ -455,6 +455,17 @@ type LyricsCandidate = {
   syncedLyrics?: string | null;
 };
 
+type ArtworkLyricsIdentity = {
+  title: string;
+  artist: string;
+  album: string;
+};
+
+type OnlineArtworkResult = {
+  uri: string;
+  lyricsIdentity?: ArtworkLyricsIdentity;
+};
+
 function lyricsCandidateHasText(candidate: LyricsCandidate) {
   return !!candidate.plainLyrics?.trim() || !!candidate.syncedLyrics?.trim();
 }
@@ -1175,7 +1186,10 @@ async function storeArtworkBytes(bytes: Uint8Array, mime: string, key: string) {
   return file.uri;
 }
 
-async function findOnlineArtwork(item: MediaFile, refresh = false) {
+async function findOnlineArtwork(
+  item: MediaFile,
+  refresh = false,
+): Promise<OnlineArtworkResult | undefined> {
   const { title, artist } = getArtworkSearchTerms(item);
   if (!title) return undefined;
 
@@ -1187,7 +1201,7 @@ async function findOnlineArtwork(item: MediaFile, refresh = false) {
     const cachedUri = onlineArtworkCache.get(cacheKey);
     if (cachedUri) {
       try {
-        if (new File(cachedUri).exists) return cachedUri;
+        if (new File(cachedUri).exists) return { uri: cachedUri };
       } catch (error) {
         console.warn('Pochette locale illisible.', error);
       }
@@ -1212,7 +1226,7 @@ async function findOnlineArtwork(item: MediaFile, refresh = false) {
         title?: string;
         score?: number;
         'artist-credit'?: { name?: string; artist?: { name?: string } }[];
-        releases?: { id: string }[];
+        releases?: { id: string; title?: string }[];
       }[];
     };
     const matchingRecordings = (recordingData.recordings ?? [])
@@ -1227,20 +1241,25 @@ async function findOnlineArtwork(item: MediaFile, refresh = false) {
             .join(' '),
         ),
       );
-    releaseIds.push(
-      ...matchingRecordings.flatMap((recording) =>
-        (recording.releases ?? []).map((release) => release.id),
-      ),
-    );
+    const releaseAlbums = new Map<string, string>();
+    for (const recording of matchingRecordings) {
+      for (const release of recording.releases ?? []) {
+        releaseIds.push(release.id);
+        if (release.title) releaseAlbums.set(release.id, release.title);
+      }
+    }
 
     if (matchingRecordings.length > 0 && releaseIds.length === 0) {
       const detailResponse = await requestMusicBrainz(
         `https://musicbrainz.org/ws/2/recording/${matchingRecordings[0].id}?inc=releases&fmt=json`,
       );
       const detailData = (await detailResponse.json()) as {
-        releases?: { id: string }[];
+        releases?: { id: string; title?: string }[];
       };
-      releaseIds.push(...(detailData.releases ?? []).map((release) => release.id));
+      for (const release of detailData.releases ?? []) {
+        releaseIds.push(release.id);
+        if (release.title) releaseAlbums.set(release.id, release.title);
+      }
     }
 
     for (const releaseId of [...new Set(releaseIds)].slice(0, 3)) {
@@ -1258,7 +1277,28 @@ async function findOnlineArtwork(item: MediaFile, refresh = false) {
         const coverUri = cover?.thumbnails?.['500'] ?? cover?.thumbnails?.large ?? cover?.image;
         if (coverUri) {
           const savedUri = await saveDownloadedArtwork(coverUri, cacheKey);
-          if (savedUri) return savedUri;
+          if (savedUri) {
+            const recording = matchingRecordings.find((candidate) =>
+              candidate.releases?.some((release) => release.id === releaseId),
+            ) ?? matchingRecordings[0];
+            const recordingArtist = (recording?.['artist-credit'] ?? [])
+              .map((credit) => credit.artist?.name ?? credit.name ?? '')
+              .filter(Boolean)
+              .join(' ')
+              .trim();
+            return {
+              uri: savedUri,
+              ...(recordingArtist
+                ? {
+                    lyricsIdentity: {
+                      title: recording?.title ?? title,
+                      artist: recordingArtist,
+                      album: releaseAlbums.get(releaseId) ?? '',
+                    },
+                  }
+                : {}),
+            };
+          }
         }
       } catch (error) {
         console.warn('Pochette MusicBrainz indisponible.', error);
@@ -1276,7 +1316,7 @@ async function findOnlineArtwork(item: MediaFile, refresh = false) {
       data?: {
         title?: string;
         artist?: { name?: string };
-        album?: { cover_big?: string; cover_medium?: string; cover?: string };
+        album?: { title?: string; cover_big?: string; cover_medium?: string; cover?: string };
       }[];
     };
     let deezerMatch = findArtworkMatch(
@@ -1304,7 +1344,16 @@ async function findOnlineArtwork(item: MediaFile, refresh = false) {
       deezerMatch?.album?.cover;
     if (deezerCover) {
       const savedUri = await saveDownloadedArtwork(deezerCover, cacheKey);
-      if (savedUri) return savedUri;
+      if (savedUri) {
+        return {
+          uri: savedUri,
+          lyricsIdentity: {
+            title: deezerMatch?.title ?? title,
+            artist: deezerMatch?.artist?.name ?? '',
+            album: deezerMatch?.album?.title ?? '',
+          },
+        };
+      }
     }
   } catch (error) {
     console.warn('Recherche Deezer impossible; essai Apple Music.', error);
@@ -1317,6 +1366,7 @@ async function findOnlineArtwork(item: MediaFile, refresh = false) {
       results?: {
         trackName?: string;
         artistName?: string;
+        collectionName?: string;
         artworkUrl100?: string;
         artworkUrl60?: string;
       }[];
@@ -1344,13 +1394,23 @@ async function findOnlineArtwork(item: MediaFile, refresh = false) {
       const artworkUri = appleMatch.artworkUrl100 ?? appleMatch.artworkUrl60 ?? '';
       const highResolutionUri = artworkUri.replace(/\/\d+x\d+bb(?=\.)/, '/600x600bb');
       const savedUri = await saveDownloadedArtwork(highResolutionUri, cacheKey);
-      if (savedUri) return savedUri;
+      if (savedUri) {
+        return {
+          uri: savedUri,
+          lyricsIdentity: {
+            title: appleMatch?.trackName ?? title,
+            artist: appleMatch?.artistName ?? '',
+            album: appleMatch?.collectionName ?? '',
+          },
+        };
+      }
     }
   } catch (error) {
     console.warn('Recherche Apple Music impossible.', error);
   }
 
-  return await findYoutubeArtwork(title, artist, cacheKey);
+  const youtubeArtwork = await findYoutubeArtwork(title, artist, cacheKey);
+  return youtubeArtwork ? { uri: youtubeArtwork } : undefined;
 }
 
 function getArtworkPalette(name: string) {
@@ -1585,7 +1645,11 @@ export default function App() {
       setLyricsLoading(true);
       await loadLyricsCache();
       if (cancelled) return;
-      const cached = lyricsCache.get(cacheKey);
+      const cached =
+        lyricsCache.get(cacheKey) ??
+        (duration > 0
+          ? lyricsCache.get(getLyricsCacheKey(title, artist, album, 0))
+          : undefined);
       if (cached) {
         setLyrics(cached);
         setLyricsForUri(mediaUri);
@@ -1792,28 +1856,78 @@ export default function App() {
     }
   }, [savePlaylists]);
 
+  const verifyLyricsWithArtwork = useCallback(async (
+    item: MediaFile,
+    identity: ArtworkLyricsIdentity,
+  ) => {
+    if (!identity.artist.trim()) return false;
+    const { title: originalTitle, artist: originalArtist } = getArtworkSearchTerms(item);
+    const title = identity.title.trim() || originalTitle;
+    if (!title) return false;
+
+    try {
+      await loadLyricsCache();
+      const duration =
+        selectedUri === item.uri ? audioStatus.duration || item.duration || 0 : item.duration ?? 0;
+      const result = await fetchTrackLyrics(
+        title,
+        identity.artist,
+        identity.album || item.album || '',
+        duration,
+      );
+      if (result.status === 'missing') return false;
+
+      const cacheKey = getLyricsCacheKey(
+        originalTitle || title,
+        originalArtist,
+        item.album ?? '',
+        duration,
+      );
+      lyricsCache.set(cacheKey, result);
+      lyricsCache.set(
+        getLyricsCacheKey(originalTitle || title, originalArtist, item.album ?? '', 0),
+        result,
+      );
+      await saveLyricsCache();
+      if (selectedUri === item.uri) {
+        setLyrics(result);
+        setLyricsForUri(item.uri);
+        setLyricsLoading(false);
+      }
+      return result.status === 'found';
+    } catch (error) {
+      console.warn('Vérification des paroles avec la pochette impossible.', error);
+      return false;
+    }
+  }, [audioStatus.duration, selectedUri]);
+
   const lookupMissingArtwork = useCallback(async (
     items: MediaFile[],
     replaceExisting = false,
+    verifyLyrics = false,
   ) => {
     const missingArtwork = items.filter(
       (item) => item.kind === 'audio' && (replaceExisting || !item.artworkUri),
     );
     let found = 0;
+    let lyricsFound = 0;
     setArtworkSearchProgress(0);
     setArtworkSearchTotal(missingArtwork.length);
 
     for (const [index, item] of missingArtwork.entries()) {
-      const artworkUri = await findOnlineArtwork(item, replaceExisting);
-      if (artworkUri) {
+      const artwork = await findOnlineArtwork(item, replaceExisting);
+      if (artwork) {
         found += 1;
-        await applyArtworkToRelatedTracks(item, artworkUri, replaceExisting);
+        if (verifyLyrics && artwork.lyricsIdentity) {
+          if (await verifyLyricsWithArtwork(item, artwork.lyricsIdentity)) lyricsFound += 1;
+        }
+        await applyArtworkToRelatedTracks(item, artwork.uri, replaceExisting);
       }
       setArtworkSearchProgress(index + 1);
     }
 
-    return { found, total: missingArtwork.length };
-  }, [applyArtworkToRelatedTracks]);
+    return { found, lyricsFound, total: missingArtwork.length };
+  }, [applyArtworkToRelatedTracks, verifyLyricsWithArtwork]);
 
   const searchMissingArtwork = async (items: MediaFile[] = mediaFiles) => {
     const missingArtwork = items.filter((item) => item.kind === 'audio' && !item.artworkUri);
@@ -1842,7 +1956,7 @@ export default function App() {
 
     Alert.alert(
       'Vérifier les pochettes existantes ?',
-      `Tempo va rechercher chaque morceau dans les catalogues en ligne. Une pochette ne sera remplacée qu’avec un titre correspondant précisément${audioFiles.some((item) => getArtworkSearchTerms(item).artist) ? ' et le même artiste' : ''}. Si aucune correspondance fiable n’est trouvée, la pochette actuelle est conservée. Les noms et métadonnées des morceaux seront recherchés en ligne.`,
+      `Tempo va rechercher chaque morceau dans les catalogues en ligne. Une pochette ne sera remplacée qu’avec un titre correspondant précisément${audioFiles.some((item) => getArtworkSearchTerms(item).artist) ? ' et le même artiste' : ''}. Si aucune correspondance fiable n’est trouvée, la pochette actuelle est conservée. Les paroles seront aussi revérifiées à partir de l’artiste et de l’album associés à la pochette lorsqu’une correspondance fiable existe. Les noms et métadonnées des morceaux seront recherchés en ligne.`,
       [
         { text: 'Annuler', style: 'cancel' },
         {
@@ -1850,12 +1964,17 @@ export default function App() {
           onPress: async () => {
             setIsSearchingArtwork(true);
             try {
-              const result = await lookupMissingArtwork(audioFiles, true);
+              const result = await lookupMissingArtwork(audioFiles, true, true);
               Alert.alert(
                 'Vérification terminée',
-                result.found > 0
-                  ? `${result.found} pochette${result.found === 1 ? '' : 's'} vérifiée${result.found === 1 ? '' : 's'} et mise à jour.`
-                  : 'Aucune correspondance assez fiable. Vos pochettes actuelles ont été conservées.',
+                [
+                  result.found > 0
+                    ? `${result.found} pochette${result.found === 1 ? '' : 's'} vérifiée${result.found === 1 ? '' : 's'} et mise à jour.`
+                    : 'Aucune correspondance assez fiable. Vos pochettes actuelles ont été conservées.',
+                  result.lyricsFound > 0
+                    ? `${result.lyricsFound} jeu${result.lyricsFound === 1 ? '' : 'x'} de paroles retrouvé${result.lyricsFound === 1 ? '' : 's'} grâce aux informations confirmées par la pochette.`
+                    : 'Aucune parole supplémentaire trouvée à partir des informations confirmées par les pochettes.',
+                ].join('\n\n'),
               );
             } catch (error) {
               Alert.alert(

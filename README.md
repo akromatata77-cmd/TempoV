@@ -28,6 +28,7 @@ TempoV s’installe à côté de Temp’O : son identifiant Android est distinct
 - Lecture audio en arrière-plan et commandes précédent/suivant sur l’écran de verrouillage Android
 - Lecture vidéo avec commandes natives
 - Recherche des paroles dans LRCLIB; si l’artiste manque dans les tags, identification du morceau via MusicBrainz et comparaison de la durée pour éviter les homonymes
+- Lors de « Corriger les pochettes existantes » seulement, nouvel essai des paroles avec le titre, l’artiste et l’album confirmés par la pochette trouvée
 - Affichage des paroles synchronisées lorsque LRCLIB en fournit
 - Mise en cache locale des paroles recherchées
 - Les fichiers audio ne sont jamais envoyés; seuls les titres, artistes, albums et durées peuvent être recherchés auprès des catalogues musicaux ou du service de paroles
@@ -46,5 +47,6 @@ Le visualiseur Android demande l’autorisation audio uniquement lorsqu’il est
 il analyse le signal lu et n’enregistre pas le microphone.
 La recherche de pochettes en ligne ne démarre qu’après confirmation lors de l’import,
 ou lorsque l’utilisateur appuie sur « Rechercher les pochettes manquantes ».
-« Corriger les pochettes existantes » relance une recherche précise et conserve l’image
-actuelle si les catalogues ne confirment pas le titre.
+« Corriger les pochettes existantes » relance une recherche précise, conserve l’image
+actuelle si les catalogues ne confirment pas le titre, et revérifie les paroles avec les
+métadonnées des pochettes confirmées.
