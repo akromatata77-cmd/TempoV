@@ -2198,8 +2198,10 @@ export default function App() {
   }, [audioPlaylist, audioStatus, player]);
 
   useEffect(() => {
-    audioPlaylistRef.current.muted = false;
-  }, [audioPlaylist]);
+    const guestIsPlayingDirectly = shareRole === 'guest';
+    audioPlaylistRef.current.muted = !guestIsPlayingDirectly;
+    playerRef.current.muted = guestIsPlayingDirectly;
+  }, [audioPlaylist, player, shareRole]);
 
   useEffect(() => {
     if (shareRole !== 'host' || !localSession) return;
@@ -2363,18 +2365,27 @@ export default function App() {
       return;
     }
 
+    if (shareRole === 'guest') {
+      player.pause();
+      return;
+    }
+
     player.replace(selectedMedia.uri);
-  }, [player, selectedMedia?.kind, selectedMedia?.uri]);
+  }, [player, selectedMedia?.kind, selectedMedia?.uri, shareRole]);
 
   useEffect(() => {
-    if (selectedMedia?.kind !== 'audio') return;
+    if (selectedMedia?.kind !== 'audio' || shareRole === 'guest') {
+      player.pause();
+      return;
+    }
     if (audioStatus.playing) player.play();
     else player.pause();
-  }, [audioStatus.playing, player, selectedMedia?.kind]);
+  }, [audioStatus.playing, player, selectedMedia?.kind, shareRole]);
 
   useEffect(() => {
     if (
       selectedMedia?.kind !== 'audio' ||
+      shareRole === 'guest' ||
       !audioStatus.isLoaded ||
       !playerStatus.isLoaded ||
       Math.abs(audioStatus.currentTime - playerStatus.currentTime) < 2
@@ -2391,10 +2402,11 @@ export default function App() {
     playerStatus.currentTime,
     playerStatus.isLoaded,
     selectedMedia?.kind,
+    shareRole,
   ]);
 
   useEffect(() => {
-    if (!visualizerEnabled || selectedMedia?.kind !== 'audio') {
+    if (!visualizerEnabled || selectedMedia?.kind !== 'audio' || shareRole === 'guest') {
       player.setAudioSamplingEnabled(false);
       return;
     }
@@ -2430,7 +2442,7 @@ export default function App() {
       subscription.remove();
       player.setAudioSamplingEnabled(false);
     };
-  }, [player, selectedMedia?.kind, visualizerEnabled]);
+  }, [player, selectedMedia?.kind, shareRole, visualizerEnabled]);
 
   useEffect(() => {
     let active = true;
