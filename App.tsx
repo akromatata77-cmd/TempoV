@@ -2194,9 +2194,12 @@ export default function App() {
     audioPlaylistRef.current = audioPlaylist;
     playerRef.current = player;
     audioStatusRef.current = audioStatus;
-    audioPlaylistRef.current.muted = true;
     playerRef.current.volume = 1;
   }, [audioPlaylist, audioStatus, player]);
+
+  useEffect(() => {
+    audioPlaylistRef.current.muted = false;
+  }, [audioPlaylist]);
 
   useEffect(() => {
     if (shareRole !== 'host' || !localSession) return;
