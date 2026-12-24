@@ -427,7 +427,7 @@ async function saveLyricsCache() {
 
 function getLyricsCacheKey(title: string, artist: string, album: string, duration: number) {
   const durationBucket = duration > 0 ? Math.round(duration / 5) * 5 : 0;
-  return `lyrics:v4:${normalizeArtworkSearchText(artist)}:${normalizeArtworkSearchText(title)}:${normalizeArtworkSearchText(album)}:${durationBucket}`;
+  return `lyrics:v5:${normalizeArtworkSearchText(artist)}:${normalizeArtworkSearchText(title)}:${normalizeArtworkSearchText(album)}:${durationBucket}`;
 }
 
 function parseSyncedLyrics(value?: string | null): SyncedLyric[] {
@@ -494,14 +494,10 @@ function findLyricsMatch(
           typeof candidate.duration === 'number' &&
           Math.abs(candidate.duration - duration) <= tolerance,
       );
-      if (new Set(durationMatches.map((candidate) => normalizeArtworkSearchText(candidate.artistName ?? ''))).size === 1) {
+      if (durationMatches.length > 0) {
         exactTitleMatches = durationMatches;
       }
     }
-    const artists = new Set(
-      exactTitleMatches.map((candidate) => normalizeArtworkSearchText(candidate.artistName ?? '')),
-    );
-    if (artists.size !== 1) return undefined;
   }
 
   const withLyrics = exactTitleMatches.filter(
@@ -1604,8 +1600,10 @@ export default function App() {
           duration,
         );
         if (cancelled) return;
-        lyricsCache.set(cacheKey, result);
-        await saveLyricsCache();
+        if (result.status !== 'missing') {
+          lyricsCache.set(cacheKey, result);
+          await saveLyricsCache();
+        }
         setLyrics(result);
         setLyricsForUri(mediaUri);
       } catch {
